@@ -16,7 +16,8 @@ The config defines `projectRoot` relative to its own location, then `artifact`,
 `reports`, canonical `origin`, required files/routes, protected file hashes,
 explicit source-check commands and fresh browser evidence. No shell command
 strings, deployment credentials, network submission or Git mutation are needed.
-Command environments are explicit dependency paths relative to the consumer.
+Command `env` values are dependency paths resolved relative to the consumer;
+non-path switches must be declared separately in `literalEnv`.
 
 ## Gates
 

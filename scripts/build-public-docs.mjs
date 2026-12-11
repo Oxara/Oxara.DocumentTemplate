@@ -27,7 +27,7 @@ export async function buildPublicDocs(directory = root, {check = false} = {}) {
     const graph = await buildDocsRuntime(directory, html, {check:true});
     const metadata = await buildDocsMetadata(directory, {check:true});
     // Absolute OG/Twitter meta URLs are not local src/href dependencies. Include their verified source explicitly.
-    const selected = new Set([...html, 'docs/pages.json', 'LICENSE', ...metadata.publicFiles]);
+    const selected = new Set([...html, 'docs/pages.json', 'assets/docs-search-index.js', 'LICENSE', ...metadata.publicFiles]);
     for (const folder of ['features', 'feature-packages']) {
         for (const file of await list(path.join(directory, folder))) selected.add(folder + '/' + file);
     }

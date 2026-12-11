@@ -2,7 +2,7 @@
 <html lang="tr" data-theme="light">
 <head>
 <meta charset="UTF-8">
-<script src="../assets/docs-runtime/4832c368318a009f64ecda13d36bdd6c9183a52493316c5b7b3d6c08d149dfa4/features/theme/theme-boot.js"></script>
+<script src="../assets/docs-runtime/f989a549901b60cd8a7a010a4e39c3c8934634774ee310fd8810438f01385236/features/theme/theme-boot.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Navigasyon ve Okuma — Oxara Document Template</title>
 <meta name="description" content="Çok sayfalı gezinme, sayfa içi başlıklar, arama, okuma ilerlemesi ve başa dön davranışları.">
@@ -26,7 +26,7 @@
 <link rel="icon" href="../assets/favicon.ico" sizes="any">
 <link rel="icon" href="../favicon-48.png" type="image/png" sizes="48x48">
 <link rel="apple-touch-icon" href="../apple-touch-icon.png" sizes="180x180">
-<link rel="stylesheet" href="../assets/docs-runtime/4832c368318a009f64ecda13d36bdd6c9183a52493316c5b7b3d6c08d149dfa4/feature-packages/full.css">
+<link rel="stylesheet" href="../assets/docs-runtime/f989a549901b60cd8a7a010a4e39c3c8934634774ee310fd8810438f01385236/feature-packages/full.css">
 </head>
 <body class="docs-page">
 <a class="skip-link" href="#main-content">İçeriğe atla</a>
@@ -122,8 +122,26 @@ window.SIDEMENU_CONFIG = {
 
 <section id="s-search">
             <h2 id="h-search">Search</h2>
-            <p>Ctrl+K veya arama butonu ile sayfa içi arama modalı açar. Bu sayfanın sağ üstündeki arama butonu canlı örnektir.</p>
-            <h3 id="h-search-code">Kod</h3>
+            <p>Ctrl+K veya arama butonuyla erişilebilir arama popup'ını açar. Küçük sayfalarda mevcut DOM içeriğini, çok sayfalı dokümanlarda isteğe bağlı build-time indeksi ve eski <code>externalItems</code> kayıtlarını birlikte arar.</p>
+            <h3 id="h-search-output">Canlı kullanım</h3>
+            <div class="demo-output">
+                <span class="demo-label">Gerçek Search bileşeni</span>
+                <button class="search-trigger" type="button" onclick="search.openSearch()" aria-label="Canlı arama örneğini aç">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"></circle><line x1="21" y1="21" x2="15" y2="15"></line></svg>
+                    <span>Aramayı aç</span>
+                    <kbd>Ctrl+K</kbd>
+                </button>
+            </div>
+            <div class="callout callout-info"><b>Örnek sorgular:</b> <code>tema</code>, <code>copy code</code>, <code>prefers-reduced-motion</code> ve <code>SEARCH_CONFIG</code>. Popup; kaynak, bölüm türü, başlık, bağlamsal özet ve hedef okunu aynı kartta gösterir.</div>
+            <h3 id="h-search-behavior">Sonuç ve klavye davranışı</h3>
+            <ul class="dependency-list">
+                <li>Başlangıç durumu aranabilecek içerik türlerini, sonuç-yok durumu ise yeni sorgu önerisini gösterir.</li>
+                <li>Exact ve prefix başlık eşleşmeleri; keyword, kaynak/tür ve gövde eşleşmelerinden önce sıralanır.</li>
+                <li>Türkçe casing/diacritics, PascalCase ve teknik ayraçlar normalize edilir; identifier ve hata kodlarında fuzzy tahmin yapılmaz.</li>
+                <li>Geniş görünümde <kbd>↑</kbd>/<kbd>↓</kbd> kart satırını, <kbd>←</kbd>/<kbd>→</kbd> aynı satırdaki kartı değiştirir. Dar görünümde yukarı/aşağı tek sonuç ilerler.</li>
+                <li>Native bağlantı, modified click, focus trap/return, Escape, body scroll restorasyonu ve reduced-motion davranışları korunur.</li>
+            </ul>
+            <h3 id="h-search-code">HTML ve yapılandırma</h3>
             <script class="code-block language-html" type="text/plain">
 <button class="search-trigger" onclick="search.openSearch()" aria-label="Arama yap">
   <span>Ara</span>
@@ -139,15 +157,20 @@ window.SIDEMENU_CONFIG = {
     <div class="search-results" id="searchResults"></div>
   </div>
 </div>
+
+&lt;script&gt;
+window.SEARCH_CONFIG = {
+  contentSelector: '.docs-article',
+  maxResults: 30,
+  indexUrl: '../assets/docs-search-index.js',
+  dialogTitle: 'Dokümantasyonda ara',
+  scopeText: 'Tüm ürün rehberleri'
+};
+&lt;/script&gt;
             </script>
-            <h3 id="h-search-output">Çıktı</h3>
-            <div class="demo-output">
-                <span class="demo-label">Canlı arama butonu</span>
-                <button class="search-trigger" onclick="search.openSearch()" aria-label="Arama yap">
-                    <span>Ara</span>
-                    <kbd>Ctrl+K</kbd>
-                </button>
-            </div>
+            <h3 id="h-search-index">Build-time indeks</h3>
+            <p><code>scripts/search-index.mjs</code>, HTML'i parse5 ile okuyup sayfa ve adreslenebilir bölüm kayıtları üretir. Script, style, template, nav, aside, gizli içerik ve SVG metni dışarıda kalır; aynı section içindeki heading ikinci sonuç olarak eklenmez. Çıktı deterministiktir ve public artifact envanterinde doğrulanır.</p>
+            <div class="callout callout-success"><b>Geriye uyumluluk:</b> Mevcut <code>window.SEARCH_CONFIG</code>, <code>window.search</code> API'si ve <code>{ title, text, keywords, url, sectionType, anchor }</code> kayıtları değişmeden çalışır. Tam alan ve tüketici sözleşmesi <a href="SEARCH.md">Search Feature rehberindedir</a>.</div>
         </section>
 
 <section id="s-scroll">
@@ -225,9 +248,9 @@ window.SIDEMENU_CONFIG = {
     </div>
 </div>
 <button class="scroll-top" id="scrollTop" type="button" onclick="window.scrollTo({top:0,behavior:'smooth'})" aria-label="Başa dön"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="18 15 12 9 6 15"></polyline></svg></button>
-<script>window.SEARCH_CONFIG = {"contentSelector":".docs-article","maxResults":30,"externalItems":[{"title":"Başlangıç","text":"Document Template, hazır paketler ve tekil feature'larla doküman sitenizi hızlıca kurmanızı sağlar. İhtiyacınıza en yakın başlangıç yolunu seçin.","keywords":"Başlangıç Başlangıç","url":"getting-started.html","sectionType":"Sayfa"},{"title":"Doküman Bileşenleri","text":"Tipografi, başlık ritmi, tablolar, callout'lar, diyagramlar ve ortak içerik bileşenleri.","keywords":"Doküman Bileşenleri Feature’lar","url":"document-components.html","sectionType":"Sayfa"},{"title":"Hero ve Kartlar","text":"Rehberler için görsel girişler ve içerik kartları; hazır örnekler, kurulum ve kendi görsellerinizle özelleştirme.","keywords":"Hero ve Kartlar Feature’lar","url":"illustrated-presentation.html","sectionType":"Sayfa"},{"title":"Kod Özellikleri","text":"Kod renklendirme, kopyalama ve aynı örneğin farklı istemci ya da provider seçenekleriyle sunulması.","keywords":"Kod Özellikleri Feature’lar","url":"code-features.html","sectionType":"Sayfa"},{"title":"Tema ve Yapılandırma","text":"Tema davranışı, opsiyonel feature ayarları ve proje bazlı özelleştirme sınırları.","keywords":"Tema ve Yapılandırma Feature’lar","url":"configuration.html","sectionType":"Sayfa"},{"title":"Feature Referansı","text":"Çok sayfalı doküman kabuğu, bağımsız feature'lar ve hazır feature paketleri için dosya, bağımlılık ve yükleme özeti.","keywords":"Feature Referansı Referans","url":"reference.html","sectionType":"Sayfa"},{"title":"Değişiklikler","text":"Her sürümde eklenen davranışlar, değişen standartlar ve görsel karşılaştırmalar.","keywords":"Değişiklikler Referans","url":"changelog.html","sectionType":"Sayfa"}]};
+<script>window.SEARCH_CONFIG = {"contentSelector":".docs-article","maxResults":30,"indexUrl":"../assets/docs-search-index.js","dialogTitle":"Dokümantasyonda ara","scopeText":"Tüm Oxara.DocumentTemplate rehberleri"};
 window.READING_PROGRESS_CONFIG = { elementId: 'readingProgress', contentSelector: '.docs-article' };
 </script>
-<script src="../assets/docs-runtime/4832c368318a009f64ecda13d36bdd6c9183a52493316c5b7b3d6c08d149dfa4/feature-packages/full.js"></script>
+<script src="../assets/docs-runtime/f989a549901b60cd8a7a010a4e39c3c8934634774ee310fd8810438f01385236/feature-packages/full.js"></script>
 </body>
 </html>

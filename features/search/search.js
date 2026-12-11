@@ -1,254 +1,260 @@
 /**
- * SEARCH.JS — Ctrl+K sayfa içi arama modalı
+ * SEARCH.JS — erişilebilir, çok sayfalı doküman araması
  * Bağımlılık: search.css
  *
- * Gerekli HTML:
- *   <!-- Tetik butonu (header-actions içine koy) -->
- *   <button class="search-trigger" onclick="search.openSearch()" aria-label="Arama yap">
- *     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
- *       <circle cx="10" cy="10" r="7"/><line x1="21" y1="21" x2="15" y2="15"/>
- *     </svg>
- *     <span>Ara</span>
- *     <kbd>Ctrl+K</kbd>
- *   </button>
- *
- *   <!-- Modal -->
- *   <div class="search-overlay" id="searchOverlay" onclick="search.closeSearchOnOverlay(event)">
- *     <div class="search-modal" onclick="event.stopPropagation()">
- *       <div class="search-input-wrapper">
- *         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
- *           <circle cx="10" cy="10" r="7"/><line x1="21" y1="21" x2="15" y2="15"/>
- *         </svg>
- *         <input type="text" class="search-input" id="searchInput"
- *                placeholder="Ara..." autocomplete="off">
- *         <button class="search-close" onclick="search.closeSearch()">×</button>
- *       </div>
- *       <div class="search-results" id="searchResults"></div>
- *     </div>
- *   </div>
- *
- * Yapılandırma (opsiyonel, yüklenmeden önce tanımlanabilir):
- *   window.SEARCH_CONFIG = {
- *     contentSelector: '.container',
- *     maxResults: 50,
- *     debounceMs: 200,
- *     noResultsText: '✨ Sonuç bulunamadı.',
- *     externalItems: [         // opsiyonel: diğer HTML sayfaları
- *       { title: 'Kurulum', text: 'Başlangıç ve kurulum', url: 'getting-started.html' }
- *     ],
- *     sectionTypes: {           // CSS class → etiket
- *       scenario-card: 'Senaryo',
- *       endpoint-card: 'Endpoint',
- *       table-wrapper: 'Tablo',
- *       callout: 'Not',
- *     }
- *   };
- *
- * Public API:
- *   search.openSearch()
- *   search.closeSearch()
- *   search.closeSearchOnOverlay(event)
- *   search.navigateToResult(anchor, sectionId)
+ * Mevcut window.SEARCH_CONFIG ve externalItems sözleşmesi korunur.
+ * Büyük koleksiyonlar isteğe bağlı indexUrl veya window.DOCUMENT_SEARCH_INDEX
+ * üzerinden build-time üretilmiş kayıtlar sağlayabilir.
  */
 (function () {
     'use strict';
 
-    var searchConfig = window.SEARCH_CONFIG || {};
-    var CONTENT_SELECTOR    = searchConfig.contentSelector || '.container';
-    var MAX_RESULTS    = searchConfig.maxResults      || 50;
-    var DEBOUNCE_MS    = searchConfig.debounceMs      || 200;
-    var NO_RESULTS_MESSAGE = searchConfig.noResultsText   || '✨ Sonuç bulunamadı. Farklı bir kelime deneyin.';
-    var EXTERNAL_ITEMS = searchConfig.externalItems || [];
-
-    var SECTION_TYPES = Object.assign({
+    var config = window.SEARCH_CONFIG || {};
+    var contentSelector = config.contentSelector || '.container';
+    var maxResults = config.maxResults || 50;
+    var debounceMs = config.debounceMs || 160;
+    var sectionTypes = Object.assign({
         'scenario-card': 'Senaryo',
         'endpoint-card': 'Endpoint',
         'table-wrapper': 'Tablo',
-        'callout': 'Not',
-    }, searchConfig.sectionTypes || {});
+        'callout': 'Not'
+    }, config.sectionTypes || {});
+    var labels = {
+        dialogTitle: config.dialogTitle || 'Dokümanlarda ara',
+        scopeText: config.scopeText || 'Bu sayfa ve bağlı dokümanlar',
+        promptTitle: config.promptTitle || 'Aramaya başlayın',
+        promptText: config.promptText || 'Başlık, kavram, komut veya hata kodu yazabilirsiniz.',
+        noResultsTitle: config.noResultsTitle || 'Eşleşen sonuç bulunamadı',
+        noResultsText: config.noResultsText || 'Yazımı kontrol edin veya daha kısa bir terim deneyin.',
+        resultSingular: config.resultSingular || 'sonuç',
+        resultPlural: config.resultPlural || 'sonuç'
+    };
 
-    /* ── State ── */
-    var searchOverlay    = null;
-    var searchInput      = null;
-    var searchResults    = null;
+    var overlay = null;
+    var input = null;
+    var resultsElement = null;
+    var resultStatus = null;
     var searchableContent = [];
-    var selectedIndex    = -1;
-    var debounceTimer    = null;
+    var selectedIndex = -1;
+    var debounceTimer = null;
+    var returnFocus = null;
+    var previousOverflow = '';
+    var loadedIndexBase = '';
     var search = window.search || {};
 
-    /* ══════════════════════════════════════════════════════════
-       İNDEKS OLUŞTURMA
-    ══════════════════════════════════════════════════════════ */
-    function buildIndex() {
-        var container = document.querySelector(CONTENT_SELECTOR);
-        if (!container) return;
+    function escapeHtml(value) {
+        var result = String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        return result;
+    }
 
+    function normalize(value) {
+        var expanded = String(value || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+        var result = expanded.toLocaleLowerCase('tr-TR').replace(/ı/g, 'i').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9çğıöşü._:/#-]+/g, ' ').replace(/[_./:#-]+/g, ' ').replace(/\s+/g, ' ').trim();
+        return result;
+    }
+
+    function tokens(value) {
+        var result = normalize(value).split(' ').filter(function (token) { return token.length > 0; });
+        return result;
+    }
+
+    function inferSourceTitle() {
+        var brand = document.querySelector('.docs-brand, .brand-title, h1');
+        var result = config.sourceTitle || config.collectionTitle || (brand ? brand.textContent.trim() : '') || document.title || 'Doküman';
+        return result;
+    }
+
+    function recordFromItem(item, order) {
+        var title = item.title || '';
+        var summary = item.summary || item.preview || item.text || '';
+        var record = {
+            element: item.element || null,
+            id: Object.prototype.hasOwnProperty.call(item, 'anchor') ? item.anchor || '' : item.id || '',
+            recordId: item.id || '',
+            sourceTitle: item.sourceTitle || inferSourceTitle(),
+            sourceKind: item.sourceKind || '',
+            sectionType: item.sectionType || 'Sayfa',
+            title: title,
+            summary: summary,
+            preview: summary,
+            keywords: item.keywords || '',
+            searchText: item.searchText || item.text || summary,
+            text: [title, summary, item.keywords || '', item.searchText || item.text || ''].join(' '),
+            sectionId: item.sectionId || '',
+            url: item.url || '',
+            order: typeof item.order === 'number' ? item.order : order
+        };
+        return record;
+    }
+
+    function localRecords() {
+        var container = document.querySelector(contentSelector);
+        if (!container) return [];
+        var sourceTitle = inferSourceTitle();
         var sections = container.querySelectorAll('section, .scenario-card, .endpoint-card, .table-wrapper, .callout');
-        var seen = new Set();
-
-        sections.forEach(function (section) {
-            if (seen.has(section)) return;
-            seen.add(section);
-
-            var heading     = section.querySelector('h2, h3, h4');
-            var sectionTitle = heading ? heading.textContent.trim() : '';
-            var parentSec   = section.closest('section');
-            var sectionId   = parentSec ? parentSec.id : '';
-            var textContent = section.textContent || '';
-
-            var codeBlocks = section.querySelectorAll('pre code, .code-block');
-            var codeText   = '';
-            codeBlocks.forEach(function (codeBlock) { codeText += ' ' + (codeBlock.textContent || ''); });
-
-            var fullText = sectionTitle + ' ' + textContent + ' ' + codeText;
-            var preview  = textContent.substring(0, 300).replace(/\s+/g, ' ').trim();
-            if (preview.length > 300) preview = preview.substring(0, 297) + '...';
-
-            /* Bölüm tipi etiketi */
+        var seenAnchors = new Set();
+        var records = [];
+        sections.forEach(function (section, order) {
+            var heading = section.querySelector('h2, h3, h4');
+            var title = heading ? heading.textContent.trim() : '';
+            var parentSection = section.closest('section');
+            var sectionId = parentSection ? parentSection.id : '';
+            var anchor = section.id || (heading ? heading.id : '') || sectionId;
+            if (anchor && seenAnchors.has(anchor)) return;
+            if (anchor) seenAnchors.add(anchor);
             var sectionType = 'İçerik';
-            var classes = Array.from(section.classList);
-            for (var key in SECTION_TYPES) {
-                if (classes.indexOf(key) !== -1) { sectionType = SECTION_TYPES[key]; break; }
-            }
-            if (sectionType === 'İçerik') {
-                if (section.id && /^s\d/.test(section.id))   sectionType = 'Bölüm';
-                else if (section.id && /^h-/.test(section.id)) sectionType = 'Alt Bölüm';
-            }
-
-            searchableContent.push({
-                element:     section,
-                title:       sectionTitle,
-                text:        fullText,
-                preview:     preview,
-                sectionId:   sectionId,
-                sectionType: sectionType,
-                id:          section.id || (section.querySelector('[id]') ? section.querySelector('[id]').id : ''),
+            Array.from(section.classList).some(function (className) {
+                if (!sectionTypes[className]) return false;
+                sectionType = sectionTypes[className];
+                return true;
             });
+            if (sectionType === 'İçerik' && heading) sectionType = heading.tagName === 'H2' ? 'Bölüm' : 'Alt bölüm';
+            var text = (section.textContent || '').replace(/\s+/g, ' ').trim();
+            records.push(recordFromItem({element: section, id: anchor, title: title, summary: text.slice(0, 320), searchText: text, sectionId: sectionId, sectionType: sectionType, sourceTitle: sourceTitle}, order));
         });
-
-        /* Başlıkları da ayrıca ekle (daha hızlı gezinme için) */
-        var headings = container.querySelectorAll('h2[id], h3[id], h4[id]');
-        headings.forEach(function (heading) {
-            if (seen.has(heading)) return;
-            seen.add(heading);
+        container.querySelectorAll('h2[id], h3[id], h4[id]').forEach(function (heading, order) {
             var parentSection = heading.closest('section');
-            searchableContent.push({
-                element:     heading,
-                title:       heading.textContent.trim(),
-                text:        heading.textContent.trim(),
-                preview:     heading.textContent.trim(),
-                sectionId:   parentSection ? parentSection.id : '',
-                sectionType: 'Başlık',
-                id:          heading.id,
-            });
+            if (parentSection && parentSection.id && seenAnchors.has(parentSection.id)) return;
+            if (seenAnchors.has(heading.id)) return;
+            seenAnchors.add(heading.id);
+            records.push(recordFromItem({element: heading, id: heading.id, title: heading.textContent.trim(), summary: heading.textContent.trim(), sectionId: heading.closest('section')?.id || '', sectionType: heading.tagName === 'H2' ? 'Bölüm' : 'Alt bölüm', sourceTitle: sourceTitle}, sections.length + order));
         });
+        return records;
+    }
 
-        EXTERNAL_ITEMS.forEach(function (item) {
-            searchableContent.push({
-                element: null,
-                title: item.title || '',
-                text: (item.title || '') + ' ' + (item.text || '') + ' ' + (item.keywords || ''),
-                preview: item.preview || item.text || '',
-                sectionId: '',
-                sectionType: item.sectionType || 'Sayfa',
-                id: item.anchor || '',
-                url: item.url || ''
-            });
+    function currentPath() {
+        try { return new URL(window.location.href).pathname.replace(/\/index\.html$/, '/'); }
+        catch (_) { return window.location.pathname || ''; }
+    }
+
+    function resolveIndexedUrl(url, basePath) {
+        if (!url) return '';
+        try {
+            var base = loadedIndexBase || window.location.href;
+            if (basePath) base = new URL(basePath, base).href;
+            return new URL(url, base).href;
+        } catch (_) { return url; }
+    }
+
+    function generatedRecords() {
+        var payload = window.DOCUMENT_SEARCH_INDEX;
+        if (!payload) return [];
+        var items = Array.isArray(payload) ? payload : payload.items || [];
+        var basePath = Array.isArray(payload) ? '' : payload.basePath || '';
+        var pagePath = currentPath();
+        return items.map(function (item, order) {
+            var copy = Object.assign({}, item, {url: resolveIndexedUrl(item.url, basePath)});
+            return recordFromItem(copy, order);
+        }).filter(function (item) {
+            if (!item.url) return true;
+            try { return new URL(item.url, window.location.href).pathname.replace(/\/index\.html$/, '/') !== pagePath; }
+            catch (_) { return true; }
         });
     }
 
-    /* ══════════════════════════════════════════════════════════
-       ARAMA
-    ══════════════════════════════════════════════════════════ */
-    function performSearch(query) {
+    function rebuildIndex() {
+        var allRecords = localRecords();
+        var supplied = (config.externalItems || []).map(recordFromItem);
+        allRecords.push.apply(allRecords, generatedRecords());
+        allRecords.push.apply(allRecords, supplied);
+        var unique = new Map();
+        allRecords.forEach(function (item) {
+            var route = item.url;
+            try { route = item.url ? new URL(item.url, window.location.href).pathname : ''; } catch (_) {}
+            var key = [route, item.id || item.sectionId, normalize(item.title)].join('|');
+            if (!unique.has(key)) unique.set(key, item);
+        });
+        searchableContent = Array.from(unique.values());
+        return searchableContent;
+    }
+
+    function fieldScore(field, query, queryTokens, weights) {
+        var value = normalize(field);
+        if (!value) return 0;
+        var score = 0;
+        if (value === query) score += weights.exact;
+        else if (value.startsWith(query)) score += weights.prefix;
+        else if (value.includes(query)) score += weights.phrase;
+        var words = value.split(' ');
+        var matches = queryTokens.filter(function (token) { return words.some(function (word) { return word === token || word.startsWith(token); }); }).length;
+        score += matches * weights.token;
+        if (queryTokens.length > 1 && matches === queryTokens.length) score += weights.coverage;
+        return score;
+    }
+
+    function rankRecords(records, query) {
+        var normalizedQuery = normalize(query);
+        if (normalizedQuery.length < 2) return [];
+        var queryTokens = tokens(query);
+        var ranked = records.map(function (item) {
+            var score = 0;
+            score += fieldScore(item.title, normalizedQuery, queryTokens, {exact: 1200, prefix: 700, phrase: 420, token: 110, coverage: 180});
+            score += fieldScore(item.keywords, normalizedQuery, queryTokens, {exact: 600, prefix: 340, phrase: 220, token: 70, coverage: 100});
+            score += fieldScore(item.sourceTitle, normalizedQuery, queryTokens, {exact: 260, prefix: 160, phrase: 100, token: 35, coverage: 50});
+            score += fieldScore(item.sectionType, normalizedQuery, queryTokens, {exact: 180, prefix: 100, phrase: 70, token: 25, coverage: 30});
+            score += fieldScore(item.searchText || item.text, normalizedQuery, queryTokens, {exact: 100, prefix: 70, phrase: 50, token: 12, coverage: 25});
+            return Object.assign({}, item, {score: score});
+        }).filter(function (item) { return item.score > 0; });
+        ranked.sort(function (left, right) { return right.score - left.score || left.order - right.order || left.title.localeCompare(right.title, 'tr'); });
+        return ranked;
+    }
+
+    function highlight(value, term) {
+        var safeValue = escapeHtml(value);
+        if (!term || term.length < 2) return safeValue;
+        var safeTerm = escapeHtml(term).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        var result = safeValue.replace(new RegExp('(' + safeTerm + ')', 'gi'), '<mark>$1</mark>');
+        return result;
+    }
+
+    function snippet(item, term) {
+        var source = item.searchText || item.text || item.summary || '';
+        var position = normalize(source).indexOf(normalize(term));
+        if (position < 0) return item.summary || source.slice(0, 180);
+        var start = Math.max(0, position - 55);
+        var end = Math.min(source.length, position + term.length + 100);
+        var result = (start ? '…' : '') + source.slice(start, end).trim() + (end < source.length ? '…' : '');
+        return result;
+    }
+
+    function emptyState(noResults) {
+        var title = noResults ? labels.noResultsTitle : labels.promptTitle;
+        var text = noResults ? labels.noResultsText : labels.promptText;
+        resultsElement.innerHTML = '<div class="search-empty-state"><span class="search-empty-icon" aria-hidden="true">⌕</span><strong>' + escapeHtml(title) + '</strong><p>' + escapeHtml(text) + '</p></div>';
+        if (resultStatus) resultStatus.textContent = noResults ? '0 ' + labels.resultPlural : '';
+    }
+
+    function resultTarget(result) {
+        var anchor = result.id || result.sectionId || '';
+        var suffix = anchor ? '#' + encodeURIComponent(anchor) : '';
+        var url = result.url || '';
+        if (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^(?:https?|file):/i.test(url)) url = '';
+        var target = url + suffix;
+        return target || suffix || '#';
+    }
+
+    function renderResults(results, query) {
+        if (!resultsElement) return;
         if (!query || query.trim().length < 2) {
-            renderResults([]);
+            emptyState(false);
+            selectedIndex = -1;
             return;
         }
-
-        var term    = query.toLowerCase().trim();
-        var results = [];
-        var wordBoundaryPattern  = new RegExp('\\b' + term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i');
-
-        searchableContent.forEach(function (item) {
-            var textLower  = (item.text  || '').toLowerCase();
-            var titleLower = (item.title || '').toLowerCase();
-            var score      = 0;
-
-            if (titleLower.includes(term)) score += 100;
-            if (textLower.includes(term))  score += 10;
-            if (wordBoundaryPattern.test(item.text))    score += 50;
-
-            if (score > 0) results.push(Object.assign({}, item, { score: score }));
-        });
-
-        results.sort(function (leftResult, rightResult) { return rightResult.score - leftResult.score; });
-        renderResults(results.slice(0, MAX_RESULTS));
-    }
-
-    /* ── Eşleşen terimi <mark> ile vurgula ── */
-    function highlight(text, term) {
-        if (!term || term.length < 2) return text;
-        var highlightPattern = new RegExp('(' + term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
-        return text.replace(highlightPattern, '<mark>$1</mark>');
-    }
-
-    /* ── Sonuçları DOM'a yaz ── */
-    function renderResults(results) {
-        if (!searchResults) return;
-
-        if (results.length === 0) {
-            searchResults.innerHTML = '<div class="search-no-results">' + NO_RESULTS_MESSAGE + '</div>';
+        if (!results.length) {
+            emptyState(true);
+            selectedIndex = -1;
             return;
         }
-
-        var term = searchInput ? searchInput.value.trim() : '';
-        var resultsHtml = '';
-
-        results.forEach(function (result, resultIndex) {
-            var highlightedTitle   = result.title;
-            var highlightedPreview = result.preview;
-
-            if (term && term.length >= 2) {
-                highlightedTitle = highlight(result.title, term);
-                var textLower  = result.text.toLowerCase();
-                var termLower  = term.toLowerCase();
-                var matchPos   = textLower.indexOf(termLower);
-                if (matchPos !== -1) {
-                    var start   = Math.max(0, matchPos - 60);
-                    var end     = Math.min(result.text.length, matchPos + term.length + 80);
-                    var snippet = result.text.substring(start, end);
-                    if (start > 0) snippet = '...' + snippet;
-                    if (end < result.text.length) snippet += '...';
-                    highlightedPreview = highlight(snippet, term);
-                } else {
-                    highlightedPreview = highlight(result.preview.substring(0, 200), term);
-                }
-            }
-
-            var anchor  = result.id || (result.element ? (result.element.id || '') : '');
-            var badge   = result.sectionType
-                ? '<span class="search-result-section">' + result.sectionType + '</span>'
-                : '';
-
-            // Anchors retain native keyboard navigation and open-in-new-tab behaviour.
-            var target = (result.url || '') + (anchor ? '#' + encodeURIComponent(anchor) : (result.sectionId ? '#' + encodeURIComponent(result.sectionId) : ''));
-            var escapedTarget = target.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-            resultsHtml +=
-                '<a class="search-result-item" href="' + escapedTarget + '" data-search-result="' + resultIndex + '">' +
-                badge +
-                '<div class="search-result-title">' + (highlightedTitle || '(Başlıksız)') + '</div>' +
-                '<div class="search-result-content">' + highlightedPreview + '</div>' +
-                '</a>';
-        });
-
-        searchResults.innerHTML = resultsHtml;
-        searchResults.querySelectorAll('[data-search-result]').forEach(function (link) {
-            link.addEventListener('focus', function () {
-                searchResults.querySelectorAll('.selected').forEach(function (item) { item.classList.remove('selected'); });
-                selectedIndex = Number(link.dataset.searchResult);
-                link.classList.add('selected');
-            });
+        if (resultStatus) resultStatus.textContent = results.length + ' ' + (results.length === 1 ? labels.resultSingular : labels.resultPlural);
+        resultsElement.innerHTML = results.map(function (result, index) {
+            var meta = [result.sourceTitle, result.sectionType].filter(Boolean).map(function (value) { return '<span>' + escapeHtml(value) + '</span>'; }).join('<span class="search-result-separator" aria-hidden="true">/</span>');
+            return '<a class="search-result-item" href="' + escapeHtml(resultTarget(result)) + '" data-search-result="' + index + '">' +
+                '<div class="search-result-meta">' + meta + '</div>' +
+                '<div class="search-result-heading"><strong class="search-result-title">' + highlight(result.title || '(Başlıksız)', query) + '</strong><span class="search-result-arrow" aria-hidden="true">→</span></div>' +
+                '<div class="search-result-content">' + highlight(snippet(result, query), query) + '</div></a>';
+        }).join('');
+        resultsElement.querySelectorAll('[data-search-result]').forEach(function (link) {
+            link.addEventListener('focus', function () { selectResult(Number(link.dataset.searchResult), false); });
             link.addEventListener('click', function (event) {
                 if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
                 var result = results[Number(link.dataset.searchResult)];
@@ -260,40 +266,46 @@
         selectedIndex = -1;
     }
 
-    /* ══════════════════════════════════════════════════════════
-       NAVİGASYON
-    ══════════════════════════════════════════════════════════ */
+    function performSearch(query) {
+        var ranked = rankRecords(searchableContent, query).slice(0, maxResults);
+        renderResults(ranked, query);
+        return ranked;
+    }
+
+    function selectResult(index, focus) {
+        var links = Array.from(document.querySelectorAll('.search-result-item'));
+        if (!links.length) return;
+        var next = Math.max(0, Math.min(index, links.length - 1));
+        links.forEach(function (link) { link.classList.remove('selected'); });
+        selectedIndex = next;
+        links[next].classList.add('selected');
+        if (focus) {
+            links[next].focus();
+            links[next].scrollIntoView({block: 'nearest'});
+        }
+    }
+
     function navigateToResult(anchor, sectionId, url) {
         if (url) {
             closeSearch();
-            window.location.href = url + (anchor ? '#' + anchor : '');
+            window.location.href = url + (anchor ? '#' + encodeURIComponent(anchor) : '');
             return;
         }
-        var target = null;
-        if (anchor   && document.getElementById(anchor))   target = document.getElementById(anchor);
-        if (!target && sectionId && document.getElementById(sectionId)) target = document.getElementById(sectionId);
-
+        var target = (anchor && document.getElementById(anchor)) || (sectionId && document.getElementById(sectionId));
         closeSearch();
         if (!target) return;
-
         setTimeout(function () {
-            target.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
-            target.style.transition = 'background 0.3s';
-            target.style.background = 'var(--brand-subtle)';
-            setTimeout(function () { target.style.background = ''; }, 1500);
-        }, 150);
+            target.scrollIntoView({behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start'});
+            target.classList.add('search-target-highlight');
+            setTimeout(function () { target.classList.remove('search-target-highlight'); }, 1500);
+        }, 100);
     }
 
-    /* ══════════════════════════════════════════════════════════
-       KLAVYE
-    ══════════════════════════════════════════════════════════ */
     function handleKeyboard(event) {
-        if (!searchOverlay || !searchOverlay.classList.contains('active')) return;
-
-        var resultItems = document.querySelectorAll('.search-result-item');
-
+        if (!overlay || !overlay.classList.contains('active')) return;
+        var links = Array.from(document.querySelectorAll('.search-result-item'));
         if (event.key === 'Tab') {
-            var modal = searchOverlay.querySelector('.search-modal');
+            var modal = overlay.querySelector('.search-modal');
             var controls = modal ? Array.from(modal.querySelectorAll('input, button:not([disabled]), a[href]')).filter(function (item) { return !item.hidden; }) : [];
             var first = controls[0], last = controls[controls.length - 1];
             if (first && (!modal.contains(document.activeElement) || (event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last))) {
@@ -302,133 +314,136 @@
             }
             return;
         }
-
-        switch (event.key) {
-            case 'ArrowDown':
-                event.preventDefault();
-                if (resultItems.length > 0) {
-                    if (selectedIndex >= 0) resultItems[selectedIndex].classList.remove('selected');
-                    selectedIndex = Math.min(selectedIndex + 1, resultItems.length - 1);
-                    resultItems[selectedIndex].classList.add('selected');
-                    resultItems[selectedIndex].focus();
-                    resultItems[selectedIndex].scrollIntoView({ block: 'nearest' });
-                }
-                break;
-
-            case 'ArrowUp':
-                event.preventDefault();
-                if (resultItems.length > 0) {
-                    if (selectedIndex >= 0) resultItems[selectedIndex].classList.remove('selected');
-                    selectedIndex = Math.max(selectedIndex - 1, 0);
-                    resultItems[selectedIndex].classList.add('selected');
-                    resultItems[selectedIndex].focus();
-                    resultItems[selectedIndex].scrollIntoView({ block: 'nearest' });
-                }
-                break;
-
-            case 'Enter':
-                // Anchors keep native normal/modified keyboard activation.
-                if (event.target !== searchInput || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) break;
-                event.preventDefault();
-                if (selectedIndex >= 0 && resultItems[selectedIndex]) {
-                    resultItems[selectedIndex].click();
-                } else if (resultItems.length >= 1) {
-                    resultItems[0].click();
-                }
-                break;
-
-            case 'Escape':
-                closeSearch();
-                break;
+        var narrow = window.matchMedia('(max-width: 759px)').matches;
+        var columns = narrow ? 1 : 2;
+        var delta = 0;
+        if (event.key === 'ArrowDown') delta = columns;
+        if (event.key === 'ArrowUp') delta = -columns;
+        if (!narrow && event.key === 'ArrowRight') delta = 1;
+        if (!narrow && event.key === 'ArrowLeft') delta = -1;
+        if (delta) {
+            event.preventDefault();
+            selectResult((selectedIndex < 0 ? (delta > 0 ? -delta : 0) : selectedIndex) + delta, true);
+            return;
         }
+        if (event.key === 'Enter' && event.target === input && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+            event.preventDefault();
+            if (links[selectedIndex] || links[0]) (links[selectedIndex] || links[0]).click();
+        }
+        if (event.key === 'Escape') closeSearch();
     }
 
-    /* ══════════════════════════════════════════════════════════
-       PUBLIC API
-    ══════════════════════════════════════════════════════════ */
-    var searchReturnFocus;
-    var searchPreviousOverflow = '';
-
     function openSearch() {
-        if (!searchOverlay) return;
-        if (!searchOverlay.classList.contains('active')) {
-            searchReturnFocus = document.activeElement;
-            searchPreviousOverflow = document.body.style.overflow;
+        if (!overlay) return;
+        if (!overlay.classList.contains('active')) {
+            returnFocus = document.activeElement;
+            previousOverflow = document.body.style.overflow;
         }
-        searchOverlay.classList.add('active');
-        searchOverlay.setAttribute('aria-hidden', 'false');
+        overlay.classList.add('active');
+        overlay.setAttribute('aria-hidden', 'false');
         document.body.style.overflow = 'hidden';
-        if (searchInput) { searchInput.focus(); searchInput.select(); }
+        if (input) { input.focus(); input.select(); }
         document.addEventListener('keydown', handleKeyboard);
     }
 
     function closeSearch() {
-        if (!searchOverlay || !searchOverlay.classList.contains('active')) return;
-        searchOverlay.classList.remove('active');
-        searchOverlay.setAttribute('aria-hidden', 'true');
-        document.body.style.overflow = searchPreviousOverflow;
+        if (!overlay || !overlay.classList.contains('active')) return;
+        overlay.classList.remove('active');
+        overlay.setAttribute('aria-hidden', 'true');
+        document.body.style.overflow = previousOverflow;
         if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
-        if (searchInput) searchInput.value = '';
-        renderResults([]);
+        if (input) input.value = '';
+        renderResults([], '');
         document.removeEventListener('keydown', handleKeyboard);
-        if (searchReturnFocus && searchReturnFocus.isConnected) searchReturnFocus.focus();
+        if (returnFocus && returnFocus.isConnected) returnFocus.focus();
     }
 
     function closeSearchOnOverlay(event) {
-        if (event.target === searchOverlay) closeSearch();
+        if (event.target === overlay) closeSearch();
+    }
+
+    function automaticIndexUrl() {
+        if (config.indexUrl) return config.indexUrl;
+        var pathname = window.location.pathname || '';
+        if (!/\/handbook\/[^/]+\//.test(pathname)) return '';
+        var result = /\/handbook\/[^/]+\/docs\//.test(pathname) ? '../search-index.js' : 'search-index.js';
+        return result;
+    }
+
+    function loadGeneratedIndex() {
+        if (window.DOCUMENT_SEARCH_INDEX) return Promise.resolve(rebuildIndex());
+        var indexUrl = automaticIndexUrl();
+        if (!indexUrl || typeof document.createElement !== 'function') return Promise.resolve(searchableContent);
+        return new Promise(function (resolve) {
+            var script = document.createElement('script');
+            script.src = indexUrl;
+            script.async = true;
+            script.onload = function () {
+                try { loadedIndexBase = new URL(script.src, window.location.href).href; } catch (_) { loadedIndexBase = script.src; }
+                rebuildIndex();
+                if (input && input.value.trim().length >= 2) performSearch(input.value);
+                resolve(searchableContent);
+            };
+            script.onerror = function () { resolve(searchableContent); };
+            (document.head || document.documentElement).appendChild(script);
+        });
+    }
+
+    function enhanceModal(modal) {
+        if (!modal || typeof modal.querySelector !== 'function' || typeof modal.insertAdjacentHTML !== 'function') return;
+        if (!modal.querySelector('.search-modal-header')) modal.insertAdjacentHTML('afterbegin', '<div class="search-modal-header"><div><span class="search-modal-eyebrow">Arama</span><h2 id="searchDialogTitle">' + escapeHtml(labels.dialogTitle) + '</h2><p>' + escapeHtml(labels.scopeText) + '</p></div></div>');
+        if (!modal.querySelector('.search-results-status')) {
+            var wrapper = modal.querySelector('.search-input-wrapper');
+            if (wrapper) wrapper.insertAdjacentHTML('afterend', '<div class="search-results-status" id="searchResultsStatus" role="status" aria-live="polite"></div>');
+        }
+        if (!modal.querySelector('.search-modal-footer')) modal.insertAdjacentHTML('beforeend', '<div class="search-modal-footer" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> satır</span><span><kbd>←</kbd><kbd>→</kbd> kart</span><span><kbd>Enter</kbd> aç</span><span><kbd>Esc</kbd> kapat</span></div>');
+    }
+
+    function init() {
+        overlay = document.getElementById('searchOverlay');
+        input = document.getElementById('searchInput');
+        resultsElement = document.getElementById('searchResults');
+        if (!overlay) return;
+        var modal = overlay.querySelector('.search-modal');
+        enhanceModal(modal);
+        resultStatus = document.getElementById('searchResultsStatus');
+        overlay.setAttribute('aria-hidden', 'true');
+        if (modal) {
+            modal.setAttribute('role', 'dialog');
+            modal.setAttribute('aria-modal', 'true');
+            if (modal.querySelector && modal.querySelector('#searchDialogTitle')) modal.setAttribute('aria-labelledby', 'searchDialogTitle');
+            else modal.setAttribute('aria-label', labels.dialogTitle);
+        }
+        if (input && !input.hasAttribute('aria-label')) input.setAttribute('aria-label', 'Arama metni');
+        var closeButton = modal && modal.querySelector ? modal.querySelector('.search-close') : null;
+        if (closeButton && !closeButton.hasAttribute('aria-label')) closeButton.setAttribute('aria-label', 'Aramayı kapat');
+        if (resultsElement && !resultsElement.hasAttribute('aria-label')) resultsElement.setAttribute('aria-label', 'Arama sonuçları');
+        rebuildIndex();
+        renderResults([], '');
+        search.indexReady = loadGeneratedIndex();
+        if (input) input.addEventListener('input', function (event) {
+            if (debounceTimer) clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(function () { performSearch(event.target.value); }, debounceMs);
+        });
+        document.addEventListener('keydown', function (event) {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase('tr-TR') === 'k') {
+                event.preventDefault();
+                openSearch();
+            }
+            if (event.key === 'Escape' && overlay.classList.contains('active')) closeSearch();
+        });
     }
 
     search.openSearch = openSearch;
     search.closeSearch = closeSearch;
     search.closeSearchOnOverlay = closeSearchOnOverlay;
     search.navigateToResult = navigateToResult;
+    search.performSearch = performSearch;
+    search.rankRecords = rankRecords;
+    search.refreshIndex = rebuildIndex;
+    search.indexReady = Promise.resolve([]);
     window.search = search;
 
-    /* ══════════════════════════════════════════════════════════
-       INIT
-    ══════════════════════════════════════════════════════════ */
-    function init() {
-        searchOverlay  = document.getElementById('searchOverlay');
-        searchInput    = document.getElementById('searchInput');
-        searchResults  = document.getElementById('searchResults');
-
-        if (!searchOverlay) return;
-
-        searchOverlay.setAttribute('aria-hidden', 'true');
-        var modal = searchOverlay.querySelector('.search-modal');
-        if (modal) {
-            modal.setAttribute('role', 'dialog');
-            modal.setAttribute('aria-modal', 'true');
-            modal.setAttribute('aria-label', 'Dokümanlarda ara');
-        }
-        if (searchInput && !searchInput.hasAttribute('aria-label')) searchInput.setAttribute('aria-label', 'Arama metni');
-        buildIndex();
-
-        /* Input debounce */
-        if (searchInput) {
-            searchInput.addEventListener('input', function (event) {
-                if (debounceTimer) clearTimeout(debounceTimer);
-                debounceTimer = setTimeout(function () {
-                    performSearch(event.target.value);
-                }, DEBOUNCE_MS);
-            });
-        }
-
-        /* Ctrl+K / Cmd+K global kısayol */
-        document.addEventListener('keydown', function (event) {
-            if ((event.ctrlKey || event.metaKey) && event.key === 'k') {
-                event.preventDefault();
-                openSearch();
-            }
-            if (event.key === 'Escape' && searchOverlay && searchOverlay.classList.contains('active')) {
-                closeSearch();
-            }
-        });
-    }
-
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', init);
-    } else {
-        init();
-    }
-})();
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+    else init();
+}());

@@ -303,7 +303,10 @@
     ],
     "provides": [
       "current-page content search",
-      "optional cross-page search entries"
+      "optional cross-page search entries",
+      "generated collection index loading",
+      "field-weighted Turkish-aware ranking",
+      "responsive result cards with source and section hierarchy"
     ],
     "html": [
       "#searchOverlay",
@@ -316,7 +319,8 @@
       "search.closeSearchOnOverlay(event)",
       "search.navigateToResult(anchor, sectionId)"
     ],
-    "config": "window.SEARCH_CONFIG"
+    "config": "window.SEARCH_CONFIG",
+    "optionalIndex": "window.DOCUMENT_SEARCH_INDEX"
   },
   "code-tabs": {
     "css": [
