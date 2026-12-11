@@ -77,6 +77,8 @@ npm test
 
 `docs:build` mevcut içeriği koruyarak ortak blokları ve eksik bölüm başlık adreslerini üretir. `docs:check` drift, yerel link/anchor/asset, ARIA hedefi ve feature bağımlılıklarını denetler. Tarayıcıda mobil/masaüstü ve gerçek etkileşim kontrolünün yerine geçmez.
 
+Çok sayfalı arama indeksi, sıralama ve tüketici sözleşmesi için [Search Feature](docs/SEARCH.md) rehberine; canlı kullanım örneği için [Navigasyon ve Okuma](docs/navigation.html#h-search) içindeki Search bölümüne bakın.
+
 ## Tasarım, hero ve kartlar
 
 Okunabilir içerik, tutarlı bilgi yoğunluğu ve erişilebilir gezinme önceliklidir.

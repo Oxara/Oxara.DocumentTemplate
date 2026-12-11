@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {parse} from 'parse5';
 import {buildDocsRuntime} from './docs-runtime.mjs';
 import {buildDocsMetadata} from './docs-metadata.mjs';
+import {buildDocsSearchIndex} from './build-docs-search-index.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
 const attr=(n,k)=>n.attrs?.find(a=>a.name===k)?.value;
@@ -44,17 +45,17 @@ export async function buildDocsNavigation({check=false}={}){
   const configScript=configScripts[0],configText=original.slice(configScript.sourceCodeLocation.startTag.endOffset,configScript.sourceCodeLocation.endTag.startOffset);
   const pattern=/window\.SEARCH_CONFIG\s*=\s*.*?;+(?=\s*(?:window\.|$))/s;
   const match=pattern.exec(configText);if(!match)throw Error('Missing search configuration: '+page.file);
-  const externalItems=pages.filter(p=>p.file!==page.file).map(p=>({title:p.title,text:p.description,keywords:p.title+' '+p.group,url:p.file,sectionType:'Sayfa'}));
   const configOffset=configScript.sourceCodeLocation.startTag.endOffset+match.index;
-  edits.push([configOffset,configOffset+match[0].length,'window.SEARCH_CONFIG = '+JSON.stringify({contentSelector:'.docs-article',maxResults:30,externalItems})+';']);
+  edits.push([configOffset,configOffset+match[0].length,'window.SEARCH_CONFIG = '+JSON.stringify({contentSelector:'.docs-article',maxResults:30,indexUrl:'../assets/docs-search-index.js',dialogTitle:'Dokümantasyonda ara',scopeText:'Tüm Oxara.DocumentTemplate rehberleri'})+';']);
   const description=/<meta name="description" content="[^"]*">/.exec(original);
   if(description)edits.push([description.index,description.index+description[0].length,`<meta name="description" content="${esc(page.description)}">`]);
   let next=original;for(const [start,end,value] of edits.sort((a,b)=>b[0]-a[0]))next=next.slice(0,start)+value+next.slice(end);
   if(check){if(next!==original)throw Error('Stale shared documentation navigation: '+page.file);}
   else await writeFile(file,next);
  }
+ const searchIndex=await buildDocsSearchIndex({check});
  await buildDocsMetadata(root,{check});
  const runtime=await buildDocsRuntime(root,['index.html',...pages.map(p=>'docs/'+p.file),'docs/theme-preview.html'],{check});
- console.log(`${check?'Verified':'Generated'} shared sidebar/search/pagination for ${pages.length} documentation pages; runtime ${runtime.revision}.`);
+ console.log(`${check?'Verified':'Generated'} shared sidebar/search/pagination for ${pages.length} documentation pages; ${searchIndex.records} search records; runtime ${runtime.revision}.`);
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))await buildDocsNavigation({check:process.argv.includes('--check')});

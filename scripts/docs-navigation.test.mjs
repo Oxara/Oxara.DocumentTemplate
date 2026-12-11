@@ -33,7 +33,7 @@ test('reading next/previous follows a complete reversible chain through Hero ve 
   if(next.length)assert.equal(attr(next[0],'href'),pages[index+1].file);
  }
 });
-test('search on each guide can reach every other guide and generated content has no drift',async()=>{
+test('each guide uses the shared generated search index and generated content has no drift',async()=>{
  for(const page of pages){
   const html=await readFile(new URL('docs/'+page.file,root),'utf8');
   const tree=parse(html);
@@ -41,9 +41,22 @@ test('search on each guide can reach every other guide and generated content has
   const configs=scripts.map(n=>(n.childNodes??[]).map(c=>c.value??'').join('')).filter(s=>s.includes('window.SEARCH_CONFIG'));
   assert.equal(configs.length,1,page.file+' executable search config');
   const config=JSON.parse(/window\.SEARCH_CONFIG\s*=\s*(.*?);(?=\s*(?:window\.|$))/s.exec(configs[0])[1]);
-  assert.deepEqual(new Set(config.externalItems.map(p=>p.url)),new Set(pages.filter(p=>p.file!==page.file).map(p=>p.file)));
-  assert.ok(!config.externalItems.some(p=>p.title==='Görselli Sunum'));
+  assert.equal(config.indexUrl,'../assets/docs-search-index.js');
+  assert.equal(config.dialogTitle,'Dokümantasyonda ara');
+  assert.ok(!('externalItems' in config));
   if(page.file==='configuration.html')assert.ok(html.includes("window.SEARCH_CONFIG = { contentSelector: '.container', maxResults: 50, debounceMs: 200 };"),'documented example must remain independent of executable site configuration');
  }
+ const index=await readFile(new URL('assets/docs-search-index.js',root),'utf8');
+ for(const page of pages)assert.ok(index.includes(`"url":"${page.file}"`),page.file+' shared search record');
  await buildDocsNavigation({check:true});
+});
+test('Search ships with a live usage example and a dated release record',async()=>{
+ const navigation=await readFile(new URL('docs/navigation.html',root),'utf8');
+ assert.match(navigation,/id="h-search"/);
+ assert.match(navigation,/aria-label="Canlı arama örneğini aç"/);
+ assert.match(navigation,/prefers-reduced-motion/);
+ assert.match(navigation,/indexUrl: '\.\.\/assets\/docs-search-index\.js'/);
+ const changelog=await readFile(new URL('docs/changelog.html',root),'utf8');
+ assert.match(changelog,/id="v1-4-0">v1\.4\.0 · 11 Aralık 2026/);
+ assert.match(changelog,/navigation\.html#h-search/);
 });
