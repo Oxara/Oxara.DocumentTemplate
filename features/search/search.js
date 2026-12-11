@@ -235,20 +235,26 @@
 
     function renderResults(results, query) {
         if (!resultsElement) return;
+        var focused = document.activeElement;
+        var focusKey = resultsElement.contains && resultsElement.contains(focused) && focused.dataset ? focused.dataset.searchKey : null;
+        if (typeof focusKey !== 'string') focusKey = null;
         if (!query || query.trim().length < 2) {
             emptyState(false);
             selectedIndex = -1;
+            restoreResultFocus(focusKey);
             return;
         }
         if (!results.length) {
             emptyState(true);
             selectedIndex = -1;
+            restoreResultFocus(focusKey);
             return;
         }
         if (resultStatus) resultStatus.textContent = results.length + ' ' + (results.length === 1 ? labels.resultSingular : labels.resultPlural);
         resultsElement.innerHTML = results.map(function (result, index) {
             var meta = [result.sourceTitle, result.sectionType].filter(Boolean).map(function (value) { return '<span>' + escapeHtml(value) + '</span>'; }).join('<span class="search-result-separator" aria-hidden="true">/</span>');
-            return '<a class="search-result-item" href="' + escapeHtml(resultTarget(result)) + '" data-search-result="' + index + '">' +
+            var key = JSON.stringify([result.url || '', result.id || result.sectionId || '', result.title || '']);
+            return '<a class="search-result-item" href="' + escapeHtml(resultTarget(result)) + '" data-search-result="' + index + '" data-search-key="' + escapeHtml(key) + '">' +
                 '<div class="search-result-meta">' + meta + '</div>' +
                 '<div class="search-result-heading"><strong class="search-result-title">' + highlight(result.title || '(Başlıksız)', query) + '</strong><span class="search-result-arrow" aria-hidden="true">→</span></div>' +
                 '<div class="search-result-content">' + highlight(snippet(result, query), query) + '</div></a>';
@@ -264,6 +270,15 @@
             });
         });
         selectedIndex = -1;
+        restoreResultFocus(focusKey);
+    }
+
+    function restoreResultFocus(key) {
+        if (key === null) return;
+        var links = Array.from(resultsElement.querySelectorAll('[data-search-result]'));
+        var index = links.findIndex(function (link) { return link.dataset.searchKey === key; });
+        if (index >= 0) selectResult(index, true);
+        else if (input) input.focus();
     }
 
     function performSearch(query) {
@@ -319,8 +334,8 @@
         var delta = 0;
         if (event.key === 'ArrowDown') delta = columns;
         if (event.key === 'ArrowUp') delta = -columns;
-        if (!narrow && event.key === 'ArrowRight') delta = 1;
-        if (!narrow && event.key === 'ArrowLeft') delta = -1;
+        if (event.target !== input && !narrow && event.key === 'ArrowRight') delta = 1;
+        if (event.target !== input && !narrow && event.key === 'ArrowLeft') delta = -1;
         if (delta) {
             event.preventDefault();
             selectResult((selectedIndex < 0 ? (delta > 0 ? -delta : 0) : selectedIndex) + delta, true);

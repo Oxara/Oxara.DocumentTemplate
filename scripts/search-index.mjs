@@ -29,6 +29,7 @@ function collectText(node){
 }
 
 function findAll(node,predicate,items=[]){
+ if(excludedTags.has(node.tagName)||isHidden(node))return items;
  if(predicate(node))items.push(node);
  for(const child of node.childNodes??[])findAll(child,predicate,items);
  return items;
