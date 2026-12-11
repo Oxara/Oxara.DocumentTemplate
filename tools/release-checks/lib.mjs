@@ -99,7 +99,9 @@ export async function quality(config,root,auditReport){
  if(sha(JSON.stringify(config))!==auditReport.configSha256)issues.push({rule:'stale-config'});
  for(const item of config.commands||[]){
   const cwd=path.resolve(root,item.cwd||'.');
-  const result=spawnSync(process.execPath,item.args,{cwd,encoding:'utf8',timeout:item.timeoutMs||120000,maxBuffer:16*1024*1024,env:{...process.env,...Object.fromEntries(Object.entries(item.env||{}).map(([k,v])=>[k,path.resolve(root,v)]))}});
+  const pathEnvironment=Object.fromEntries(Object.entries(item.env||{}).map(([key,value])=>[key,path.resolve(root,value)]));
+  const literalEnvironment=Object.fromEntries(Object.entries(item.literalEnv||{}).map(([key,value])=>[key,String(value)]));
+  const result=spawnSync(process.execPath,item.args,{cwd,encoding:'utf8',timeout:item.timeoutMs||120000,maxBuffer:16*1024*1024,env:{...process.env,...pathEnvironment,...literalEnvironment}});
   commands.push({name:item.name,status:result.status===0?'passed':'failed',exitCode:result.status,stdout:result.stdout||'',stderr:result.stderr||'',error:result.error?.message});
   if(result.status!==0)issues.push({rule:'command-failed',name:item.name});
  }
