@@ -27,3 +27,16 @@ test('an anchored heading inside an anchored section does not create a duplicate
  const records=extractSearchRecords(html,{url:'tema.html'});
  assert.deepEqual(records.map(item=>item.anchor),['','tema']);
 });
+
+test('record traversal prunes hidden and excluded ancestors as well as their text',()=>{
+ const hidden=['<section hidden id="hidden"><h2>Hidden section</h2></section>',
+  '<div aria-hidden="true"><section id="aria"><h2>Aria hidden</h2></section></div>',
+  '<div class="sr-only"><h2 id="sr">Screen reader utility</h2></div>',
+  '<nav><h2 id="nav">Navigation only</h2></nav>',
+  '<aside><section id="aside"><h2>Aside only</h2></section></aside>'];
+ const html='<article><h1>Guide</h1>'+hidden.join('')+'<section id="visible"><h2 hidden>Wrong title</h2><h2>Visible heading</h2><p>Visible text</p></section></article>';
+ const records=extractSearchRecords(html,{url:'guide.html'});
+ assert.deepEqual(records.map(record=>record.anchor),['','visible']);
+ assert.equal(records[1].title,'Visible heading');
+ assert.doesNotMatch(records.map(record=>record.searchText).join(' '),/Hidden section|Aria hidden|Navigation only|Aside only|Wrong title/);
+});
